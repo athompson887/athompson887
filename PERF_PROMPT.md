@@ -1,7 +1,7 @@
 # Prompt: make Flights of Fantasy as fast as it can be on phones, without changing how it looks
 
-Paste everything below the line into a new session on the `flightsim2026` repo
-(or `FlightSim2026-phone` if the phone build lives there).
+Paste everything below the line into a new session on the **`FlightSim2026-phone`**
+repo (checked 18 December 2026; it is the phone build, 1,269 C# files).
 
 ---
 
@@ -12,17 +12,75 @@ worse on any device**. The sneaky ones count most: the per-frame allocation, the
 hidden GPU stall, the system that updates 60 times a second when 10 would be
 invisible.
 
+## Start here: this repo already has a performance programme. Build on it
+
+Do not start from scratch, and do not re-find what is already found.
+
+- **Read first:** `Docs/FUTURE_OPTIMISATION_BACKLOG.md` (the ranked open list),
+  `Docs/performance/startup-and-memory.md` (items F1 to F12, A and B lists) and
+  `Docs/performance/assets-and-size.md`. Items A1 to A6 and A8 are **already
+  done**. Evidence tags there (**measured**, **reasoned**, **estimate**) are the
+  house standard; use them.
+- **The measuring tools exist:** `PhoneBench` (`Assets/WeatherMakerBridge/PhoneBench.cs`,
+  started with `-bench` or an env var, prints "MB system / unity / managed /
+  graphics" per scene), `Tools/phone-bench.sh` and `Tools/phone-bench-android.sh`
+  (run it on a USB phone, pull the results back), `Tools/bench-compare.py` and
+  `Tools/bench-page.py` (compare two runs), `FpsWatch`, `PhoneSpeedCheck`,
+  `FramePacer` and `SimCore.Phone.SpeedCheck` / `SceneryProfile`. Use them for
+  every before-and-after number.
+- **The load log already times every world-build step** (`[WorldSetup] <step>: N
+  ms, managed heap N MB`, `[Load] <region>: built in N s`). Read those from a
+  device first.
+- **Two claims in the older `FABLE_PROMPT.md` trawl are already stale here.**
+  `Sky.cs` reads the dome with `AsyncGPUReadback` (the synchronous `ReadPixels`
+  is only the fallback when `SystemInfo.supportsAsyncGPUReadback` is false), and
+  `new GUIStyle` appears in only 2 places in `Game`. Confirm, then move on.
+- **Checked on 18 December 2026 and worth your time:**
+  - `Assets/Settings/Mobile_RPAsset.asset` has `m_SupportsHDR: 1`. HDR doubles
+    the colour-buffer bandwidth on a tile-based GPU. If nothing needs the extra
+    range (bloom, tone-mapping), an 8-bit target on phones is a classic big win.
+    It can change the look, so prove it with the parity check and keep it
+    tier-gated if it does.
+  - `MaterialPropertyBlock` is created in `SurfaceLabels`, `PlaceMarkers`,
+    `FieldLife`, `InstancedBatcher`, `AirfieldVisual`, `RoadTraffic` and
+    `LightField`. Each one on a renderer defeats the SRP Batcher for that
+    renderer. Check which of these draw many objects per frame.
+  - 92 files in `Assets/Game` define `Update` or `LateUpdate`, and 299 call
+    `Debug.Log`. Count what runs per frame on a phone in steady flight, and what
+    logs per frame.
+  - Roads are uploaded in one frame when the worker finishes (`RoadRenderer.cs`
+    lines 121-127 and 323-352), which is a hitch some seconds into flight, and
+    there is **no shader warm-up** (`m_GraphicsStateCollection: 0`). Both are
+    already in the backlog: they are the likeliest first-flight stutters.
+  - The backlog's stack-trace item (`ProjectSettings.asset` line 57) looks
+    **already off** for Log and Warning (the value reads `01 01 00 00 01 01`),
+    which would make it a false claim. Verify against Unity's `StackTraceLogType`
+    order before reporting either way.
+- **This repo's own rules apply, in full:** read `CLAUDE.md`. In particular:
+  every commit that changes what a player sees adds a line to
+  `Docs/Verification.md`; a decision that changes what a craft is asked to do
+  belongs in SimCore as a pure tested function; add new state to
+  `WorldSetup.BackToDefaults`; an error-level log pauses the Editor, so never log
+  an error on a path the flight goes through; a layout may not fail silently.
+- **Environment limits to say out loud:** a cloud session has no Unity, no
+  `dotnet` and no phone. It can read code and write fixes and tests, but it
+  **cannot compile the Game assembly or measure a frame**. Tag every number
+  **reasoned** unless it came from a bench file you can cite, and finish with
+  the exact bench command for me to run on a phone.
+
 ## Before you touch anything
 
 1. Read `CLAUDE.md` in full and follow its rules. Pull the latest master first.
-2. Run the headless suite (`dotnet test Tools/SimCoreTests/SimCoreTests.csproj`)
-   and note what passes.
+2. If you can run it, run the headless suite
+   (`dotnet test Tools/SimCoreTests/SimCoreTests.csproj`) and note what passes.
+   If you can't, say so.
 3. **Measure before you fix.** No change goes in on a hunch. For each candidate,
    record the cost before and after, in milliseconds per frame (CPU main thread,
    render thread, GPU) or bytes allocated per frame. If you can't measure it in
    this environment, say so plainly and mark the fix **unmeasured**.
 4. Every item below is a **claim to check, not a fact**. Open the code, confirm
-   the cost, and say so if a claim is wrong.
+   the cost, and say so if a claim is wrong. A negative finding is not a finding
+   until you have opened the file that would hold it (`CLAUDE.md` explains why).
 
 ## The rule that matters most: no visual regressions
 
